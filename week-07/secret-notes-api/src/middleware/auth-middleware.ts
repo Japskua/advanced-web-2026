@@ -45,6 +45,20 @@ export async function signToken(user: PublicUser): Promise<string> {
  * the check.
  */
 export async function requireAuth(req: Request): Promise<PublicUser | null> {
+  const auth = await authenticate(req);
+  return auth ? auth.user : null;
+}
+
+// The user of a valid token, and when that token expires (`exp`, in Unix seconds).
+export type Authenticated = { user: PublicUser; expiresAt: number };
+
+/**
+ * requireAuth, plus the moment the token expires. An HTTP request is over in
+ * milliseconds, so requireAuth does not need it. A WebSocket stays open for
+ * hours: it uses expiresAt to close itself when the token runs out
+ * (see realtime.ts).
+ */
+export async function authenticate(req: Request): Promise<Authenticated | null> {
   const header = req.headers.get("Authorization");
   if (!header?.startsWith("Bearer ")) return null;
 
@@ -55,7 +69,8 @@ export async function requireAuth(req: Request): Promise<PublicUser | null> {
     // algorithm, so a token claiming a different one is rejected.
     const { payload } = await jwtVerify(token, secretKey, { algorithms: ["HS256"] });
     if (typeof payload.sub !== "string" || typeof payload.email !== "string") return null;
-    return { id: payload.sub, email: payload.email };
+    if (typeof payload.exp !== "number") return null;
+    return { user: { id: payload.sub, email: payload.email }, expiresAt: payload.exp };
   } catch {
     return null;
   }

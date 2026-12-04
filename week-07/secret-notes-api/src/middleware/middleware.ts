@@ -12,14 +12,20 @@
  * wraps every handler in a `routes` table for us.
  */
 import type { Server } from "bun";
+import type { SocketData } from "../realtime";
 
 // A handler for any kind of request. `Req` is a type parameter so the same
 // middleware works for plain Requests (the fetch fallback) and for Bun's typed
-// route requests (BunRequest<"/api/uploads/:id">) without losing the types.
+// route requests (BunRequest<"/api/notes/:id">) without losing the types.
+//
+// A handler normally returns a Response. After a WebSocket upgrade it returns
+// nothing (undefined): Bun has already answered 101 Switching Protocols, so a
+// middleware must check before it touches the response. Server<SocketData>:
+// Bun's server type names the data every WebSocket carries (realtime.ts).
 export type Handler<Req extends Request = Request> = (
   req: Req,
-  server: Server<undefined>,
-) => Response | Promise<Response>;
+  server: Server<SocketData>,
+) => Response | undefined | Promise<Response | undefined>;
 
 // A middleware is generic too: whatever request type goes in comes back out.
 export type Middleware = <Req extends Request>(next: Handler<Req>) => Handler<Req>;

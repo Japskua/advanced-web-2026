@@ -1,6 +1,6 @@
 # Secret Notes API (week 7)
 
-Registration and login with `Bun.password` (Argon2id) and JWTs (`jose`); `GET /api/notes` only for authenticated users.
+Registration and login with `Bun.password` (Argon2id) and JWTs (`jose`); `GET /api/notes` only for authenticated users; a WebSocket (`/ws`, opened with a one-time ticket) shows who is online.
 
 **Lecture notes:** [week-07/README.md](../README.md) explains every concept in this project step by step.
 
@@ -26,7 +26,7 @@ This is one half of a full-stack app; start the other half too: [`secret-notes-c
 | `bun run start` | Start the API without watching |
 | `bun run db:setup` | Create the database tables from `sql/` |
 | `bun run typecheck` | Type-check with `tsc` (Bun runs TypeScript but never checks it) |
-| `bun run test` | Run the tests (`bun test`) – 13 tests |
+| `bun run test` | Run the tests (`bun test`) – 18 tests |
 
 ## Configuration
 

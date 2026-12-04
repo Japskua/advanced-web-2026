@@ -138,3 +138,13 @@ input {
 .noteItem {
   padding: 6px 0;
 }
+
+/* Who is online (live over the WebSocket, see hooks/useOnlineUsers.ts). */
+.online {
+  margin: 10px 0 0;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: #effff1;
+  color: #145c22;
+  font-size: 14px;
+}
