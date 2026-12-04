@@ -60,7 +60,8 @@ week-07/
 │   ├── .env.example                  DATABASE_URL, JWT_SECRET
 │   ├── sql/schema.sql                users, notes (+ seed notes)
 │   ├── tests/password-attacks.ts     bun run test:attack: a stolen users table, cracked four ways
-│   ├── tests/words.txt               its guesses: 49,643 dictionary words (public domain)
+│   ├── tests/jwt-attack.ts           bun run test:attack:jwt: why JWT_SECRET must be long and random
+│   ├── tests/words.txt               the guesses of both: 49,643 dictionary words (public domain)
 │   └── src/
 │       ├── config.ts                 required env vars; JWT_SECRET ≥ 32 characters
 │       ├── router.ts                 register, login, notes, ws-ticket and /ws handlers
@@ -248,6 +249,13 @@ characters. Generate one with:
 ```bash
 bun -e 'console.log(crypto.getRandomValues(new Uint8Array(32)).toBase64())'
 ```
+
+Why the check matters: `bun run test:attack:jwt` in `secret-notes-api` signs
+a token with `JWT_SECRET=secret` (`tests/jwt-attack.ts`). Header and payload
+are inside the token, so each guess at the secret can be checked offline,
+without asking the server: the word list finds `secret` in milliseconds, and
+with it the script signs a token for bob that `jwtVerify()` accepts. The same
+guesses against a random 32-byte secret find nothing.
 
 CORS now also allows the `Authorization` header (`util/response.ts`), since
 the client sends it cross-origin.
