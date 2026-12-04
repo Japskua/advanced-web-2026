@@ -59,6 +59,8 @@ week-07/
 ├── secret-notes-api/
 │   ├── .env.example                  DATABASE_URL, JWT_SECRET
 │   ├── sql/schema.sql                users, notes (+ seed notes)
+│   ├── tests/password-attacks.ts     bun run test:attack: a stolen users table, cracked four ways
+│   ├── tests/words.txt               its guesses: 49,643 dictionary words (public domain)
 │   └── src/
 │       ├── config.ts                 required env vars; JWT_SECRET ≥ 32 characters
 │       ├── router.ts                 register, login, notes, ws-ticket and /ws handlers
@@ -116,6 +118,16 @@ A password hash has to be:
 - **slow**: Argon2id deliberately uses time and memory, so an attacker who
   steals the table can try only a handful of guesses per second per CPU core,
   not billions. Fast hashes such as SHA-256 are the wrong tool here.
+
+See it for yourself: `bun run test:attack` in `secret-notes-api` stores
+"correct horse" for two users in four ways and attacks each one the way a
+thief with the stolen table would (`tests/password-attacks.ts`). Plain text
+and encryption fall at once, because the key sits on the same server. SHA-256
+falls to a dictionary attack in about a minute on one CPU core, both users at
+once because equal passwords give equal hashes. Argon2id manages about 14
+guesses a second, so the same search would take more than a year, and again
+for every user. A slow hash only slows guessing, though: `123456` is the first
+guess on every list.
 
 `Bun.password` uses **Argon2id** by default (the current OWASP recommendation)
 and supports bcrypt (`{ algorithm: "bcrypt" }`). The algorithm, its settings

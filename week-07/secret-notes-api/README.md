@@ -27,6 +27,7 @@ This is one half of a full-stack app; start the other half too: [`secret-notes-c
 | `bun run db:setup` | Create the database tables from `sql/` |
 | `bun run typecheck` | Type-check with `tsc` (Bun runs TypeScript but never checks it) |
 | `bun run test` | Run the tests (`bun test`) – 18 tests |
+| `bun run test:attack` | Crack a stolen users table four ways: plain text, encrypted, SHA-256, Argon2id (about a minute, no database needed) |
 
 ## Configuration
 
