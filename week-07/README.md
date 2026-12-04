@@ -2,9 +2,9 @@
 
 **Secret Notes** has notes that only logged-in users may read. Users register
 with an email and a password, log in, and receive a **JSON Web Token (JWT)**
-that proves who they are on later requests. On the client, **React Router**
-splits the app into pages and keeps logged-out users away from the protected
-one.
+that proves who they are on later requests. A **WebSocket** shows who else is
+online, for logged-in users only. On the client, **React Router** splits the app
+into pages and keeps logged-out users away from the protected one.
 
 ## Learning objectives
 
@@ -13,6 +13,7 @@ After this week you can:
 - store passwords safely with a salted, slow hash (`Bun.password`, Argon2id)
 - explain what a JWT contains, why it cannot be forged, and why it can be read
 - issue a JWT on login and verify it on protected routes (`401` when missing or invalid)
+- authenticate a WebSocket: a one-time ticket over HTTP, checked before the upgrade, and a socket that closes when its token expires
 - turn a database constraint violation into a meaningful HTTP status (`409`)
 - avoid revealing which emails have accounts
 - build a multi-page React app with React Router: routes, links, redirects, protected routes, navigation state
@@ -25,6 +26,8 @@ After this week you can:
 | `POST` | `/api/auth/register` | – | `{ email, password }` | `201` `PublicUser` | `400` invalid input, `409` email taken |
 | `POST` | `/api/auth/login` | – | `{ email, password }` | `200` `{ token, user }` | `401` invalid credentials |
 | `GET` | `/api/notes` | Bearer token | – | `200` `Note[]` | `401` not authenticated |
+| `POST` | `/api/ws-ticket` | Bearer token | – | `201` `{ ticket }` | `401` not authenticated |
+| `GET` | `/ws?ticket=…` | a ticket | – | `101` WebSocket, then `{ type: "online", users }` messages | `401` missing, used or expired ticket |
 
 Client pages: `/login`, `/register`, `/notes` (protected); `/` redirects to `/notes`.
 
@@ -39,7 +42,7 @@ cd week-07/secret-notes-api
 cp .env.example .env          # then put a real random value in JWT_SECRET (see the file)
 bun run db:setup              # users and notes tables + three secret notes
 bun run dev                   # http://localhost:8000
-bun test                      # 13 tests
+bun test                      # 18 tests
 
 # terminal 2
 cd week-07/secret-notes-client
@@ -50,15 +53,18 @@ bun run dev                   # http://localhost:5173
 
 ```
 week-07/
-├── shared/types.ts                   Note, PublicUser, Credentials, LoginResponse, ApiResult<T>
+├── shared/
+│   ├── types.ts                      Note, PublicUser, Credentials, LoginResponse, WsTicket, ApiResult<T>
+│   └── socket-messages.ts            OnlineMessage, CLOSE_TOKEN_EXPIRED
 ├── secret-notes-api/
 │   ├── .env.example                  DATABASE_URL, JWT_SECRET
 │   ├── sql/schema.sql                users, notes (+ seed notes)
 │   └── src/
 │       ├── config.ts                 required env vars; JWT_SECRET ≥ 32 characters
-│       ├── router.ts                 register, login, notes handlers
+│       ├── router.ts                 register, login, notes, ws-ticket and /ws handlers
+│       ├── realtime.ts               WebSocket tickets, who is online, closing at token expiry
 │       ├── middleware/
-│       │   └── auth-middleware.ts    signToken(), requireAuth()
+│       │   └── auth-middleware.ts    signToken(), requireAuth(), authenticate()
 │       ├── services/
 │       │   └── auth-service.ts       register(), login(): hashing and checking passwords
 │       ├── repositories/
@@ -69,7 +75,8 @@ week-07/
     ├── main.tsx                      <BrowserRouter>
     ├── App.tsx                       <Routes>
     ├── auth.ts                       token in localStorage
-    ├── api.ts                        request<T>() adds "Authorization: Bearer …"
+    ├── api.ts                        request<T>() adds "Authorization: Bearer …"; fetchWsTicket()
+    ├── hooks/useOnlineUsers.ts       a ticket, then the WebSocket: who is online
     ├── components/                   NavBar, ProtectedRoute
     └── pages/                        LoginPage, RegisterPage, NotesPage
 ```
@@ -175,7 +182,19 @@ eyJhbGciOiJIUzI1NiJ9.eyJlbWFpbCI6ImFkYUBleGFtcGxlLmNvbSIsInN1YiI6IjNmMWMi…fQ.k
   `exp` is enough. That is *stateless* authentication. The flip side: a token
   cannot be revoked before it expires, so keep lifetimes short (here 2 hours).
 
-Bun has no JWT functions built in, so we use [`jose`](https://github.com/panva/jose):
+Bun has no JWT functions built in. With Web Crypto (`crypto.subtle`) we could
+compute the HMAC ourselves, but a JWT library has to get many details right:
+Base64URL without padding, a constant-time signature comparison, checking
+`exp` (and `nbf`, `iat`) with some clock tolerance, refusing `"alg": "none"`
+and algorithms we did not choose, and telling every kind of broken token apart
+from a valid one. Mistakes in these have caused real security bugs in JWT
+libraries (`"alg": "none"` most famously). So we use
+[`jose`](https://github.com/panva/jose), named after the IETF's *JSON Object
+Signing and Encryption* standards (JWS, JWE, JWK, JWA and JWT, RFCs 7515–7519).
+It is maintained by Filip Skokan, has no dependencies (`bun add jose` installs
+exactly one package), is MIT-licensed, and runs on Web Crypto, so the same code
+works in Bun, Node.js, Deno, browsers and Cloudflare Workers. We use two of its
+functions:
 
 ```ts
 await new SignJWT({ email: user.email })
@@ -220,6 +239,62 @@ bun -e 'console.log(crypto.getRandomValues(new Uint8Array(32)).toBase64())'
 
 CORS now also allows the `Authorization` header (`util/response.ts`), since
 the client sends it cross-origin.
+
+### WebSockets with a login
+
+Since week 5 the apps push live updates over a WebSocket. This week's socket
+tells every logged-in user who else has the notes page open, so it must know
+who is on the other end, and refuse everyone else.
+
+The catch: a WebSocket starts as an HTTP request (`GET /ws` with
+`Upgrade: websocket`), but the browser's `new WebSocket(url)` cannot add
+headers to it. The `Authorization: Bearer …` header that `fetch` sends is not
+possible. The usual ways out:
+
+| Way | Problem |
+| --- | ------- |
+| The JWT in the URL: `ws://…/ws?token=eyJ…` | URLs end up in server and proxy logs, and that token is valid for two hours |
+| The JWT as the first message | The socket is already open before the server knows who is on it |
+| **A ticket** (what we do) | One extra request; the server keeps the tickets for 30 seconds |
+
+1. The client asks for a ticket with its token, over normal HTTP:
+   `POST /api/ws-ticket` with `Authorization: Bearer …` answers
+   `201 {"ok":true,"data":{"ticket":"fab22c82-…"}}`. The ticket is a random id
+   that works **once** and only for **30 seconds**, so it is harmless if it
+   ends up in a log.
+2. The client opens `ws://localhost:8000/ws?ticket=fab22c82-…`. The route
+   handler redeems the ticket **before** `server.upgrade()`. Without a valid
+   ticket the answer is a plain `401`, and no socket is ever opened.
+3. `server.upgrade(req, { data: auth })` stores the user with the socket, so
+   every WebSocket handler knows who it is talking to (`ws.data.user`).
+
+```ts
+function socketHandler(req: Request, server: Server<SocketData>): Response | undefined {
+  const auth = redeemTicket(new URL(req.url).searchParams.get("ticket"));
+  if (!auth) return fail("Not authenticated", 401);
+
+  if (server.upgrade(req, { data: auth })) return undefined;
+  return fail("Expected a WebSocket upgrade request.", 426);
+}
+```
+
+One more thing differs from HTTP: a request is checked once and is over in
+milliseconds, but a socket stays open for hours, longer than the token that
+opened it. So the socket closes itself when the token expires, with the close
+code `4401` (codes 4000–4999 are free for applications). The client then sends
+the user to the login page, just as after a `401`:
+
+```ts
+const msLeft = ws.data.expiresAt * 1000 - Date.now();
+ws.data.expiryTimer = setTimeout(() => ws.close(CLOSE_TOKEN_EXPIRED, "Token expired"), msLeft);
+```
+
+`authenticate(req)` in `auth-middleware.ts` returns the user and `expiresAt`,
+the token's `exp`; `requireAuth(req)` returns just the user, as before.
+
+The tickets live in memory: the one small piece of state in an otherwise
+stateless API. With several API instances, each would know only its own
+tickets (week 11 comes back to shared state).
 
 ## Concepts: the front-end
 
@@ -292,6 +367,16 @@ if (token) headers.set("Authorization", `Bearer ${token}`);
 When the API answers `401` (the token expired, or was tampered with),
 `NotesPage` clears the token and redirects to the login page with a message.
 
+### Who is online
+
+`hooks/useOnlineUsers.ts` follows week 6's `useGallerySocket`: it fetches a
+ticket with `fetchWsTicket()` (the request helper adds the token), opens
+``new WebSocket(`${WS_URL}?ticket=${ticket}`)``, keeps the latest
+`{ type: "online", users }` message in state, and closes the socket in the
+effect's cleanup. When the socket closes with `CLOSE_TOKEN_EXPIRED`, `NotesPage`
+clears the token and sends the user to log in again. `NotesPage` shows the list
+as "Online now: ada@example.com, bob@example.com".
+
 `localStorage` is readable by any script on the page, so an XSS vulnerability
 would expose the token. Week 10 shows the alternative: an `HttpOnly` session
 cookie that JavaScript cannot read.
@@ -313,7 +398,7 @@ authentication **context**.
 3. `user-repository.ts` with the unique-violation handling, `notes-repository.ts`.
 4. `auth-service.ts`: `register` with `Bun.password.hash`; `login` with
    `verify`. Look at a hash in the database.
-5. `auth-middleware.ts`: `signToken`, `requireAuth`. Decode a token on jwt.io.
+5. `auth-middleware.ts`: `signToken`, `requireAuth`, `authenticate`. Decode a token on jwt.io.
 6. `router.ts` and test with curl:
 
    ```bash
@@ -327,14 +412,23 @@ authentication **context**.
    curl http://localhost:8000/api/notes -H "Authorization: Bearer $TOKEN"    # 200
    ```
 
+7. `realtime.ts` and the two new routes, then the WebSocket's front door by hand:
+
+   ```bash
+   curl -i -X POST http://localhost:8000/api/ws-ticket                                 # 401
+   curl -X POST http://localhost:8000/api/ws-ticket -H "Authorization: Bearer $TOKEN"  # 201 { ticket }
+   curl -i http://localhost:8000/ws                                                    # 401: no socket
+   ```
+
 **Front-end**
 
-7. `bun add react-router`; `BrowserRouter` in `main.tsx`, `Routes` in `App.tsx`.
-8. `auth.ts` and `api.ts` (token header, `ApiError` with status).
-9. `RegisterPage`, `LoginPage` (navigation state), `NotesPage` (401 handling).
-10. `ProtectedRoute`, `NavBar`.
-11. Demonstrate: open `/notes` logged out; log in; edit the token in DevTools →
-    Application → Local Storage and reload.
+8. `bun add react-router`; `BrowserRouter` in `main.tsx`, `Routes` in `App.tsx`.
+9. `auth.ts` and `api.ts` (token header, `ApiError` with status).
+10. `RegisterPage`, `LoginPage` (navigation state), `NotesPage` (401 handling).
+11. `ProtectedRoute`, `NavBar`, `useOnlineUsers`.
+12. Demonstrate: open `/notes` logged out; log in; log in as another user in a
+    private window and watch "Online now" change in both; edit the token in
+    DevTools → Application → Local Storage and reload.
 
 ## Compared with last year's Deno version
 

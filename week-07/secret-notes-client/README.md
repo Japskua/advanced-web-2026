@@ -1,6 +1,6 @@
 # Secret Notes client (week 7)
 
-React Router pages for register, login and the protected notes; the token lives in `localStorage`.
+React Router pages for register, login and the protected notes; the token lives in `localStorage`; a WebSocket shows who else is online.
 
 **Lecture notes:** [week-07/README.md](../README.md) explains every concept in this project step by step.
 

@@ -3,9 +3,17 @@ import { useNavigate } from "react-router";
 import type { Note } from "@shared/types";
 import { ApiError, fetchNotes } from "../api";
 import { clearToken } from "../auth";
+import { useOnlineUsers } from "../hooks/useOnlineUsers";
 
 export default function NotesPage() {
   const navigate = useNavigate();
+
+  // Live over a WebSocket. When the token expires, the API closes the socket,
+  // and the user goes back to the login page as after a 401 below.
+  const online = useOnlineUsers(() => {
+    clearToken();
+    navigate("/login", { replace: true, state: { from: "/notes", message: "Please log in again." } });
+  });
 
   const [notes, setNotes] = useState<Note[]>([]);
   const [loading, setLoading] = useState(true);
@@ -42,6 +50,7 @@ export default function NotesPage() {
     <div className="card">
       <h2>Secret Notes</h2>
       <p className="muted">Only authenticated users can see these.</p>
+      {online.length > 0 && <p className="online">Online now: {online.join(", ")}</p>}
 
       {loading && <div className="muted">Loading…</div>}
       {error && (

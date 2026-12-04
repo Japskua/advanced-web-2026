@@ -1,4 +1,6 @@
-import { requireAuth } from "./middleware/auth-middleware";
+import type { Server } from "bun";
+import { authenticate, requireAuth } from "./middleware/auth-middleware";
+import { issueTicket, redeemTicket, type SocketData } from "./realtime";
 import { listNotes } from "./repositories/notes-repository";
 import { EmailTakenError } from "./repositories/user-repository";
 import { InvalidCredentialsError, login, register } from "./services/auth-service";
@@ -48,10 +50,33 @@ async function listNotesHandler(req: Request): Promise<Response> {
   return ok(await listNotes());
 }
 
+// POST /api/ws-ticket – a one-time ticket for opening the WebSocket. A browser
+// cannot send the Authorization header with a WebSocket, so the client trades
+// its token for a ticket over normal HTTP first (see realtime.ts).
+async function wsTicketHandler(req: Request): Promise<Response> {
+  const auth = await authenticate(req);
+  if (!auth) return fail("Not authenticated", 401);
+
+  return ok({ ticket: issueTicket(auth) }, 201);
+}
+
+// GET /ws?ticket=… – the WebSocket, for logged-in users only. The ticket is
+// checked before the upgrade: without a valid one there is no socket at all.
+function socketHandler(req: Request, server: Server<SocketData>): Response | undefined {
+  const auth = redeemTicket(new URL(req.url).searchParams.get("ticket"));
+  if (!auth) return fail("Not authenticated", 401);
+
+  // `data` stays with the socket: ws.data.user in realtime.ts.
+  if (server.upgrade(req, { data: auth })) return undefined;
+  return fail("Expected a WebSocket upgrade request.", 426);
+}
+
 export const routes = {
   "/api/auth/register": { POST: registerHandler },
   "/api/auth/login": { POST: loginHandler },
   "/api/notes": { GET: listNotesHandler },
+  "/api/ws-ticket": { POST: wsTicketHandler },
+  "/ws": { GET: socketHandler },
 };
 
 export function fallback(req: Request): Response {

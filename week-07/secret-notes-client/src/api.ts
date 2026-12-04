@@ -1,4 +1,4 @@
-import type { ApiResult, LoginResponse, Note, PublicUser } from "@shared/types";
+import type { ApiResult, LoginResponse, Note, PublicUser, WsTicket } from "@shared/types";
 import { getToken } from "./auth";
 import { API_URL } from "./config";
 
@@ -55,4 +55,10 @@ export function login(email: string, password: string): Promise<LoginResponse> {
 
 export function fetchNotes(signal?: AbortSignal): Promise<Note[]> {
   return request<Note[]>("/api/notes", { signal });
+}
+
+// A one-time ticket for the WebSocket. request() adds the token, as for any
+// other request; the WebSocket itself cannot (see hooks/useOnlineUsers.ts).
+export function fetchWsTicket(): Promise<WsTicket> {
+  return request<WsTicket>("/api/ws-ticket", { method: "POST" });
 }

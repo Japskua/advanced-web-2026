@@ -146,6 +146,9 @@ added. "Bun feature" is what the week can show off about the toolchain.
 
 ### Week 7 – Authentication (`week-07/secret-notes-*`)
 - Same: register/login, JWT in `localStorage`, protected notes, React Router.
+- Added (12/2026): a WebSocket that shows who is online, for logged-in users only: a
+  one-time 30-second ticket from `POST /api/ws-ticket`, checked before the upgrade, and a
+  socket that closes with code 4401 when its token expires.
 - Bun: `Bun.password.hash/verify`; no `--allow-*` or `--env-file` flags.
 - Fixed: registration validates its body (upstream crashed with 500 on a missing
   field); the unique-violation check uses the real Postgres error code

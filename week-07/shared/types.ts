@@ -23,6 +23,12 @@ export interface LoginResponse {
   user: PublicUser;
 }
 
+// Response data of POST /api/ws-ticket: a one-time ticket for opening the
+// WebSocket, ws://…/ws?ticket=<ticket> (see secret-notes-api/src/realtime.ts).
+export interface WsTicket {
+  ticket: string;
+}
+
 export type ApiSuccess<T> = { ok: true; data: T };
 export type ApiFailure = { ok: false; error: { message: string } };
 export type ApiResult<T> = ApiSuccess<T> | ApiFailure;
